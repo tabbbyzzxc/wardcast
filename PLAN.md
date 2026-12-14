@@ -1,0 +1,157 @@
+# Dota Ward Tracker: build plan
+
+This plan is for the model that implements the next features. Read `FEATURES.md` for the product and this file for the work. Build one module at a time, in the order below.
+
+## What exists
+
+| Part | Files | Notes |
+|---|---|---|
+| Game State Integration | `server/index.js` | Own data only: clock, match ID, side, hero, account ID |
+| Friend bot | `server/bot.js`, `server/lineup.js`, `bot/login.js` | `GET /api/lineup` gives the five enemies (account ID, hero, name), about 3 minutes into a match. Gives no roles. Not yet run in a match inside the app |
+| Pos 4 check | `src/lib/pos4.ts`, `src/lib/opendota.ts` | OpenDota is called from the browser. Position is guessed from last hits at minute 10 and `lane_role` |
+| Replay positions | `parser/Positions.java`, `server/replays.js` | One match at a time. Saves `second,slot,steamId,hero,x,y` to `data/positions/` |
+| UI | `src/App.tsx`, `src/EnemyTeam.tsx`, `src/Pos4Check.tsx` | React, TanStack Query, shadcn button |
+
+Commands: `npm run dev`, `npm test`, `npm run build`, `npm run setup:parser`.
+
+## Rules
+
+- Show nothing about enemies until all ten heroes are picked.
+- Look up only whitelisted players with the bot.
+- Always show the sample size ("3 of 6 games").
+- Keep Radiant and Dire separate. Never average them.
+- Fetch and parse each match once, then use the cache.
+- Never print or commit `.env` or `data/bot-token`. Do not log the bot in without the user's go-ahead.
+- Put calculations in pure functions with tests in `tests/`. Keep fetching outside them.
+- Do not add a database until files stop being enough.
+
+## Shared contracts
+
+Agree these first, so modules can be built separately. Map coordinates run from about 64 to 192, centre 128,128. Time is game seconds, 0 at the horn.
+
+```ts
+type Side = 'radiant' | 'dire';
+type Position = 1 | 2 | 3 | 4 | 5;
+
+type Ward = {
+  matchId: number;
+  accountId: number;
+  side: Side;
+  heroId: number;
+  position: Position | null;
+  kind: 'observer' | 'sentry';
+  x: number;
+  y: number;
+  z: number | null;          // height, only from replays
+  placedAt: number;
+  removedAt: number | null;
+  dewarded: boolean | null;  // null when unknown
+};
+
+type Matchup = {
+  heroId: number;
+  attack: 'melee' | 'ranged'; // OpenDota /heroes, attack_type
+};
+```
+
+## Modules
+
+### M0. Data layer (do first)
+
+- **Goal:** one place on the server that fetches and caches OpenDota data.
+- **Why:** five enemies with 10 games each is about 60 requests, which is the whole free limit for one minute.
+- **Work:** `server/opendota.js` with a request queue, retry on 429 and a disk cache of matches under `data/matches/`. Move the browser's OpenDota calls behind server endpoints.
+- **Done when:** a second lookup of the same player makes no request for matches already cached.
+
+### M1. Position detection
+
+- **Goal:** tell which enemy is mid and which are supports.
+- **Input:** each enemy's recent matches and the hero they picked now.
+- **Work:** `server/positions.js`. Generalise `isPos4` to all five positions. For the current match, combine how often the player plays each position with how often the hero is played there, and give each position to exactly one player.
+- **Output:** `{ accountId, position, confidence }` for the five enemies.
+- **UI:** let the user correct a wrong guess. Everything below depends on it.
+- **Done when:** tests cover a clear lineup and one where two players usually play the same position.
+
+### M2. Winrates
+
+- **Goal:** for each enemy, winrate over the last 10 games and winrate on the picked hero.
+- **Input:** `/players/{id}/matches?limit=10`, `/players/{id}/wl?hero_id={hero}`.
+- **Work:** `server/winrates.js` and a player card in the UI. Show games won out of games played, not only a percentage.
+- **Hidden profiles:** say "match data hidden", never 0%.
+- **Depends on:** M0. Can be built alongside M1.
+
+### M3. Ward extraction
+
+- **Goal:** a list of `Ward` for a match.
+- **Step 1, OpenDota:** `obs_log`, `sen_log`, `obs_left_log`, `sen_left_log` of parsed matches. No download. Check on one real match that the coordinates match the replay parser's.
+- **Step 2, replays:** add wards to the parser for unparsed matches and for height. Look for the observer and sentry ward entities (likely `CDOTA_NPC_Observer_Ward` and `CDOTA_NPC_Observer_Ward_TrueSight`, to be confirmed). Write them to their own file next to the positions. Replays expire after about two weeks.
+- **Depends on:** M0.
+
+### M4. Lane ward habits, 0 to 10 minutes
+
+The most important module.
+
+- **Goal:** where this player wards in the lane, given their position and who they lane against.
+- **Who:** both supports and the mid.
+- **Filters, from strict to loose:** same side and position and same enemy hero, then same enemy attack type, then same side and position only. Use the strictest filter that has at least 3 games, and say which one was used.
+- **Lane opponent:** the enemy with the same lane in that match. For mid, the enemy mid.
+- **Work:** `server/wardHabits.js`. Keep wards placed before 10:00, cluster spots that are a few units apart, and return each cluster with its games count, median time and kind.
+- **Output:** `{ spots: [{ x, y, kind, games, of, medianTime }], filter }`
+- **Done when:** tests show the fallback between filters and that two nearby wards form one spot.
+
+### M5. Mid high ground rule
+
+- **The idea, from the user:** against a melee mid, the observer should not reveal the enemy's high ground, so that the enemy cannot re-aggro creeps. Against ranged the spots differ.
+- **Before coding:** confirm with the user what exactly must not be visible, and why, with one example spot of each kind.
+- **Suggested approach:** do not simulate vision. Keep a small hand-made list of known mid ward spots per side, each marked "shows enemy high ground: yes or no". Match the clusters from M4 to it.
+- **Check against data:** compare mid spots used against melee and against ranged opponents. If they do not differ, tell the user.
+- **Depends on:** M4.
+
+### M6. Ward map in the app
+
+- **Goal:** a minimap with the likely spots, readable at a glance on a second monitor.
+- **Work:** `src/WardMap.tsx`. Observers and sentries look different. Size or opacity shows how often. Follow the game clock from `/state`. Toggle per enemy.
+- **Needs:** a minimap image the project may use. Ask the user where it comes from.
+- **Depends on:** M4.
+
+## Later
+
+In rough order. Do not start these without the user's go-ahead.
+
+1. Ward efficiency (see `FEATURES.md`). Needs deaths, smokes and visibility from replays.
+2. Pos 1 farm route heatmap. The positions are already saved.
+3. Screenshot of the Tab scoreboard as a fallback without the bot.
+4. Going public: Steam sign-in, a GSI token per user, limits on replay downloads, a queue that survives a restart, HTTPS.
+5. Stats app direction with pro matches (not decided).
+
+## Order
+
+Lane ward habits come first and must show as fast as possible. They matter more than everything else.
+
+1. M0, the data layer.
+2. M1, only as far as finding the enemy mid and both supports, with manual correction.
+3. M3 step 1, wards from OpenDota logs.
+4. M4, lane ward habits.
+5. M6, the map.
+6. M3 step 2, replays in the background for unparsed matches. Update the map as each one finishes.
+7. M2, winrates.
+8. M5, the high ground rule.
+
+M6 comes before M5 so there is something to look at while the high ground rule is being defined.
+
+### Replay speed
+
+Measured on one 38.9 minute match (45 MB compressed, about 90 Mbit/s, 12 logical CPUs): download 4.1 s, unpack 0.6 s, parse 4.1 to 4.5 s. Lane habits need only the mid and two supports, so at most 30 replays: about 4.5 minutes one at a time.
+
+Parsing while downloading works (tried on the same match, outside the project). Clarity reads the zstd stream through `InputStreamSource`, the parser exits at 10:00 and the download is cancelled: 2.0 s and 11.4 of 44.9 MB, with positions identical to a full parse. Use this for lane habits in M3 step 2. At that rate 30 replays take about a minute one at a time (not measured).
+
+To try, not yet verified:
+
+- Run several downloads and parses at once.
+
+## Open questions for the user
+
+1. The high ground rule: what must the observer not show, and against which heroes?
+2. Ward habits: only the current enemy's games, or also what strong players do in the same matchup?
+3. Which minimap image to use?
+4. Is 10 recent games enough, or should ward habits look further back?
