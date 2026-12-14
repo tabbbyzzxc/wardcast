@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import EnemyTeam from './EnemyTeam';
 import Pos4Check from './Pos4Check';
 
 type GameState = {
@@ -24,6 +26,7 @@ async function fetchState(): Promise<GameState> {
 }
 
 export default function App() {
+  const [picked, setPicked] = useState<number>();
   const { data, isError, dataUpdatedAt } = useQuery({
     queryKey: ['gsi-state'],
     queryFn: fetchState,
@@ -64,7 +67,8 @@ export default function App() {
           ))}
         </dl>
       )}
-      <Pos4Check />
+      <EnemyTeam onPick={setPicked} />
+      <Pos4Check key={picked} initialId={picked} />
     </main>
   );
 }

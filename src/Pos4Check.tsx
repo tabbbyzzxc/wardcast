@@ -6,9 +6,9 @@ import { loadReport, parseAccountId, type Game } from '@/lib/opendota';
 import { IN_MID_SECONDS, useReplays, type ReplayResult } from '@/lib/replays';
 import { WINDOWS } from '@/lib/pos4';
 
-export default function Pos4Check() {
-  const [input, setInput] = useState('');
-  const [accountId, setAccountId] = useState<number | null>(null);
+export default function Pos4Check({ initialId }: { initialId?: number }) {
+  const [input, setInput] = useState(initialId ? String(initialId) : '');
+  const [accountId, setAccountId] = useState<number | null>(initialId ?? null);
   const [invalid, setInvalid] = useState(false);
   const [progress, setProgress] = useState('');
 

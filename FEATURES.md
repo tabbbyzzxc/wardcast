@@ -41,41 +41,31 @@ A web app that shows, during a live game, what the enemy players tend to do.
 
 ## Not possible or not known
 
-- Other players' IDs are not available automatically while you play.
+- Other players' IDs are not available from your own game client. The friend bot below gets them.
 - Players with match data hidden show nothing.
 - The mid circle and the pos 4 detection are estimates.
 
-## Friend bot (experiment): player IDs without copy-paste
+## Friend bot (premium): the enemy team without copy-paste
 
-Only for you and a whitelist of users. A separate Steam account is added as a friend, asks Dota to spectate that friend's match, and reads all ten account IDs and heroes.
+A bot account that whitelisted players add as a friend. About 3 minutes into a match (the DotaTV delay), the app shows the five enemies with their heroes, and each one can be checked with one click. Nothing is shown until all ten heroes are picked. Only whitelisted players are looked up.
 
-**Status:** probe script written (`bot/probe.js`), not yet run against Steam. No app feature until it works.
+**Status:** the lookup worked in a Turbo match. It is now built into the server and the app, but that version has not been run in a match yet.
 
-**To try it**
+**Setup**
 
-1. Create a separate Steam account for the bot, with mobile app sign-in.
+1. Use a separate Steam account for the bot, never your main. A VAC-banned one gets stuck in Dota's logon queue.
 2. Get a Web API key: https://steamcommunity.com/dev/apikey
-3. Create `.env` with `BOT_WHITELIST=your Friend ID` and `STEAM_API_KEY=your key`.
-4. `npm install steam-user steam-session qrcode-terminal`
-5. `npm run bot:probe`, scan the QR code while signed in to the bot account, then add the bot as a friend from your main.
-6. Play a match and keep the console output.
+3. Create `.env` with `BOT_WHITELIST=Friend IDs, comma separated` and `STEAM_API_KEY=your key`.
+4. `npm install`, then `npm run bot:login` and scan the QR code while signed in to the bot account.
+5. `npm run dev`, then add the bot as a friend.
 
-**What the output means**
+**Risks and limits**
 
-| Output | Meaning |
-|---|---|
-| A table of 10 players | It works, build the feature |
-| `NO_PLUS` | It may need Dota Plus |
-| `NOT_FRIENDS` or `LOBBY_NOT_FOUND` during a match | Check privacy settings and rich presence |
-| Endless `Waiting for the Dota Game Coordinator` | The greeting to Dota is probably wrong in the script |
-
-**Risks and unknowns**
-
-- Grey area under Steam's rules, so never use your main account for the bot.
+- Grey area under Steam's rules. Selling it as premium raises the risk.
 - `data/bot-token` gives access to the bot account. Do not share it.
-- Unknown whether IDs arrive during the draft or only after the game starts.
+- Before hosting it for others, players must sign in with Steam, so that nobody can read another player's lineup.
 
-**Fallback if it fails:** paste a screenshot of the Tab scoreboard and match players by name, using avatars to tell repeated names apart.
+**Fallback:** paste a screenshot of the Tab scoreboard and match players by name, using avatars to tell repeated names apart.
 
 ## Ward efficiency
 

@@ -1,4 +1,4 @@
-// The few protobuf wire features the probe needs, so no schema library is required.
+// The few protobuf wire features the bot needs, so no schema library is required.
 
 function varint(value) {
   const bytes = [];

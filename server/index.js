@@ -1,11 +1,14 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
+import { startBot } from './bot.js';
 import { midTime } from './mid.js';
 import * as replays from './replays.js';
 
 const PORT = 3000;
 const TOKEN = 'dotawardtracker-local'; // must match the token in the GSI .cfg
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
+
+const bot = startBot({ whitelist: process.env.BOT_WHITELIST, apiKey: process.env.STEAM_API_KEY });
 
 let state = null;
 
@@ -33,6 +36,11 @@ app.post('/gsi', express.json({ limit: '1mb', type: () => true }), (req, res) =>
 
 app.get('/state', (req, res) => {
   res.set('Cache-Control', 'no-store').json(state);
+});
+
+// Only whitelisted players are ever looked up by the bot, so there is nothing here for anyone else.
+app.get('/api/lineup', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ enabled: bot !== null, enemies: bot?.lineup(state?.accountId) ?? null });
 });
 
 async function replayResult(matchId, accountId, job) {

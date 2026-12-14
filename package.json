@@ -3,11 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k \"node --watch server/index.js\" \"vite\"",
+    "dev": "concurrently -k \"node --env-file-if-exists=.env --watch server/index.js\" \"vite\"",
     "build": "tsc --noEmit && vite build",
-    "start": "node server/index.js",
+    "start": "node --env-file-if-exists=.env server/index.js",
     "setup:parser": "node parser/setup.mjs",
-    "bot:probe": "node --env-file=.env bot/probe.js",
+    "bot:login": "node bot/login.js",
     "test": "node --test tests/*.test.*"
   },
   "dependencies": {
