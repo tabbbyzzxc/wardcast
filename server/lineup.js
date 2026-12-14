@@ -1,4 +1,5 @@
 const STEAM_ID_BASE = 76561197960265728n;
+const RADIANT = 2;
 
 /** BOT_WHITELIST: Friend IDs or 64-bit Steam IDs, comma separated. Returns 64-bit Steam IDs. */
 export function parseWhitelist(text = '') {
@@ -13,16 +14,20 @@ export function parseWhitelist(text = '') {
 export const toAccountId = (steamId) => Number(BigInt(steamId) - STEAM_ID_BASE);
 
 /**
- * The enemies of `accountId` from a GetRealtimeStats answer.
+ * The enemies of `accountId`, and the heroes on their own team, from a GetRealtimeStats answer.
  * Returns null until all ten heroes are picked, so nothing is shown during the draft.
  */
-export function enemiesOf(stats, accountId) {
+export function lineupOf(stats, accountId) {
   const players = (stats.teams ?? []).flatMap((team) => team.players ?? []);
   if (players.length !== 10 || players.some((p) => !p.heroid)) return null;
   const me = players.find((p) => p.accountid === accountId);
   if (!me) return null;
 
-  return players
-    .filter((p) => p.team !== me.team)
-    .map((p) => ({ accountId: p.accountid || null, heroId: p.heroid, name: p.name }));
+  return {
+    side: me.team === RADIANT ? 'dire' : 'radiant', // the enemies' side
+    enemies: players
+      .filter((p) => p.team !== me.team)
+      .map((p) => ({ accountId: p.accountid || null, heroId: p.heroid, name: p.name })),
+    allies: players.filter((p) => p.team === me.team).map((p) => ({ heroId: p.heroid })),
+  };
 }

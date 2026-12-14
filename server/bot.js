@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import SteamUser from 'steam-user';
 import { decode, fixed64Field, uintField } from '../bot/protobuf.js';
-import { enemiesOf, parseWhitelist, toAccountId } from './lineup.js';
+import { lineupOf, parseWhitelist, toAccountId } from './lineup.js';
 
 const DOTA = 570;
 const GC = { welcome: 4004, hello: 4006, connectionStatus: 4009, spectate: 7073, spectateResponse: 7074 };
@@ -27,7 +27,7 @@ export function startBot({ whitelist: list, apiKey }) {
   }
 
   const client = new SteamUser();
-  const lineups = new Map(); // steamId -> { serverId, enemies, at }
+  const lineups = new Map(); // steamId -> { serverId, lineup, at }
   let ready = false;
   let queued = false;
   let pending = null; // the friend whose spectate answer we are waiting for
@@ -45,8 +45,8 @@ export function startBot({ whitelist: list, apiKey }) {
     const url = `https://api.steampowered.com/IDOTA2MatchStats_570/GetRealtimeStats/v1/?key=${apiKey}&server_steam_id=${serverId}`;
     const res = await fetch(url);
     if (!res.ok) return; // Valve often answers 400 for a while; the next tick asks again
-    const enemies = enemiesOf(await res.json(), toAccountId(steamId));
-    if (enemies) lineups.set(steamId, { serverId, enemies, at: Date.now() });
+    const lineup = lineupOf(await res.json(), toAccountId(steamId));
+    if (lineup) lineups.set(steamId, { serverId, lineup, at: Date.now() });
   }
 
   client.on('friendRelationship', accept);
@@ -113,10 +113,10 @@ export function startBot({ whitelist: list, apiKey }) {
     /** The lineup of this player, or else the newest one of any whitelisted player. */
     lineup(accountId) {
       const fresh = [...lineups].filter(([, l]) => Date.now() - l.at < LINEUP_TTL);
-      const [, lineup] =
+      const [, found] =
         fresh.find(([id]) => String(toAccountId(id)) === String(accountId)) ??
         (accountId ? [] : (fresh.sort((a, b) => b[1].at - a[1].at)[0] ?? []));
-      return lineup ? lineup.enemies : null;
+      return found ? found.lineup : null;
     },
   };
 }

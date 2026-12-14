@@ -5,6 +5,7 @@ A web app that shows, during a live game, what the enemy players tend to do.
 ## Built
 
 - **Game State Integration:** live game clock, match ID, your side and hero (your own data only).
+- **Likely wards:** a map with the usual observer and sentry spots of the enemy mid, both supports and, from 10:00, the carry, for their side, position and lane opponent. It follows the game clock, or you choose the minutes with buttons and a slider. Shows who places the first mid observer, since a support sometimes does it for the mid. Positions are guessed and can be corrected. Works with the friend bot or with pasted Friend IDs.
 - **Pos 4 check:** paste a Friend ID, see mid involvement at minutes 4 and 6 over up to 10 recent pos 4 games.
 - **Replay check:** real time spent in mid, from replay positions. Positions for all 10 heroes, every second, are saved.
 - **Parse more matches:** asks OpenDota to parse recent unparsed games.
@@ -13,9 +14,6 @@ A web app that shows, during a live game, what the enemy players tend to do.
 
 | Feature | What you see | Data | Recommendation |
 |---|---|---|---|
-| Enemy lineup input | Paste all 5 Friend IDs once and tag each with a position | Manual | **v1.** Tagging is more reliable than guessing roles |
-| Ward map | Likely observer and sentry spots on a minimap, for supports and mid | OpenDota ward logs | **v1.** The core idea, and needs no replays |
-| Ward spots by game time | The map follows your live clock | GSI + ward logs | **v1** |
 | Player cards | Overall winrate and stats on their heroes | OpenDota | **v1.** Easy |
 | Pos 4 movement | Minute 4 and 6 rune visits to mid | Replays | **v1.** Extend what exists |
 | Pos 1 farm route | Heatmap of where the carry is, by time range | Replays | **v2.** The data is already saved by the parser |
