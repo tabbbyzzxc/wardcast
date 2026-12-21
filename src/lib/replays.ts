@@ -1,4 +1,5 @@
 import { useQueries } from '@tanstack/react-query';
+import { getJson, postJson } from './api';
 
 export type ReplayResult =
   | { status: 'none' | 'queued' | 'downloading' | 'parsing' }
@@ -8,21 +9,10 @@ export type ReplayResult =
 /** Shorter stays are someone clipping the edge of mid. */
 export const IN_MID_SECONDS = 5;
 
-async function read(res: Response): Promise<ReplayResult> {
-  if (!res.ok) throw new Error(`The server did not answer (${res.status}).`);
-  return res.json();
-}
-
 async function load(matchId: number, accountId: number): Promise<ReplayResult> {
-  const current = await read(await fetch(`/api/replays/${matchId}?accountId=${accountId}`));
+  const current = await getJson<ReplayResult>(`/api/replays/${matchId}?accountId=${accountId}`);
   if (current.status !== 'none') return current;
-  return read(
-    await fetch('/api/replays', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ matchId, accountId }),
-    }),
-  );
+  return (await postJson('/api/replays', { matchId, accountId })).json();
 }
 
 export function useReplays(accountId: number, matchIds: number[], enabled: boolean) {

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import SteamUser from 'steam-user';
 import { decode, fixed64Field, uintField } from '../bot/protobuf.js';
-import { enemiesOf, parseWhitelist, toAccountId } from './lineup.js';
+import { lineupOf, matchIdOf, parseWhitelist, toAccountId } from './lineup.js';
+import { isCurrent, nextToAsk } from './turns.js';
 
 const DOTA = 570;
 const GC = { welcome: 4004, hello: 4006, connectionStatus: 4009, spectate: 7073, spectateResponse: 7074 };
@@ -14,8 +15,8 @@ const ASK_MS = 15_000;
 const LINEUP_TTL = 90 * 60_000;
 const tokenFile = fileURLToPath(new URL('../data/bot-token', import.meta.url));
 
-/** Returns null if the bot is not set up. */
-export function startBot({ whitelist: list, apiKey }) {
+/** `gameOf(accountId)` says what that player's own game reports. Returns null if the bot is not set up. */
+export function startBot({ whitelist: list, apiKey, gameOf }) {
   const whitelist = parseWhitelist(list);
   if (whitelist.size === 0 || !apiKey) return null;
   let refreshToken;
@@ -27,7 +28,8 @@ export function startBot({ whitelist: list, apiKey }) {
   }
 
   const client = new SteamUser();
-  const lineups = new Map(); // steamId -> { serverId, enemies, at }
+  const lineups = new Map(); // steamId -> { serverId, matchId, lineup, at }
+  const askedAt = new Map(); // steamId -> time
   let ready = false;
   let queued = false;
   let pending = null; // the friend whose spectate answer we are waiting for
@@ -45,8 +47,9 @@ export function startBot({ whitelist: list, apiKey }) {
     const url = `https://api.steampowered.com/IDOTA2MatchStats_570/GetRealtimeStats/v1/?key=${apiKey}&server_steam_id=${serverId}`;
     const res = await fetch(url);
     if (!res.ok) return; // Valve often answers 400 for a while; the next tick asks again
-    const enemies = enemiesOf(await res.json(), toAccountId(steamId));
-    if (enemies) lineups.set(steamId, { serverId, enemies, at: Date.now() });
+    const stats = await res.json();
+    const lineup = lineupOf(stats, toAccountId(steamId));
+    if (lineup) lineups.set(steamId, { serverId, matchId: matchIdOf(stats), lineup, at: Date.now() });
   }
 
   client.on('friendRelationship', accept);
@@ -98,25 +101,40 @@ export function startBot({ whitelist: list, apiKey }) {
   }, HELLO_MS).unref();
 
   // One whitelisted friend per tick, so each answer can be matched to its request.
-  let turn = 0;
   setInterval(() => {
     if (!ready) return;
     const friends = [...whitelist].filter((id) => client.myFriends[id] === SteamUser.EFriendRelationship.Friend);
-    if (friends.length === 0) return;
-    pending = friends[turn++ % friends.length];
+    const now = Date.now();
+    pending = nextToAsk(
+      friends.map((id) => ({
+        id,
+        game: gameOf(toAccountId(id)),
+        inDota: String(client.users[id]?.gameid) === String(DOTA),
+        lineup: lineups.get(id) ?? null,
+        askedAt: askedAt.get(id) ?? 0,
+      })),
+      now,
+    );
+    if (!pending) return;
+    askedAt.set(pending, now);
     sendGc(GC.spectate, fixed64Field(1, pending), uintField(2, 0)); // live = false
   }, ASK_MS).unref();
 
   client.logOn({ refreshToken });
 
   return {
+    /** Whether this player is looked up. True if the player is not known yet. */
+    watches: (accountId) => !accountId || [...whitelist].some((id) => String(toAccountId(id)) === String(accountId)),
+
     /** The lineup of this player, or else the newest one of any whitelisted player. */
     lineup(accountId) {
-      const fresh = [...lineups].filter(([, l]) => Date.now() - l.at < LINEUP_TTL);
-      const [, lineup] =
+      const fresh = [...lineups].filter(
+        ([id, l]) => Date.now() - l.at < LINEUP_TTL && isCurrent(l, gameOf(toAccountId(id))),
+      );
+      const [, found] =
         fresh.find(([id]) => String(toAccountId(id)) === String(accountId)) ??
         (accountId ? [] : (fresh.sort((a, b) => b[1].at - a[1].at)[0] ?? []));
-      return lineup ? lineup.enemies : null;
+      return found ? found.lineup : null;
     },
   };
 }

@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createZstdDecompress, gunzipSync, gzipSync } from 'node:zlib';
+import { openDota } from './opendota.js';
 
 const run = promisify(execFile);
 const parserDir = fileURLToPath(new URL('../parser', import.meta.url));
@@ -63,9 +64,7 @@ async function parse(matchId) {
   const cp = classpath();
   jobs.set(matchId, { status: 'downloading' });
 
-  const info = await fetch(`https://api.opendota.com/api/matches/${matchId}`);
-  if (!info.ok) throw fail('OpenDota did not return this match. Try again in a minute.');
-  const { replay_url: url } = await info.json();
+  const { replay_url: url } = await openDota.match(matchId);
   if (!url || !REPLAY_URL.test(url)) throw fail('No replay link for this match.');
 
   const dir = await mkdtemp(join(tmpdir(), 'wardtracker-'));

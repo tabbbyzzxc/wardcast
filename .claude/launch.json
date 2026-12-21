@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "wardtracker", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 }
+    { "name": "wardtracker", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173 },
+    { "name": "wardtracker-no-bot", "runtimeExecutable": "node", "runtimeArgs": ["server/index.js"], "port": 3000 }
   ]
 }

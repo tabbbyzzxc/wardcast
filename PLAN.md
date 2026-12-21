@@ -6,13 +6,18 @@ This plan is for the model that implements the next features. Read `FEATURES.md`
 
 | Part | Files | Notes |
 |---|---|---|
-| Game State Integration | `server/index.js` | Own data only: clock, match ID, side, hero, account ID |
-| Friend bot | `server/bot.js`, `server/lineup.js`, `bot/login.js` | `GET /api/lineup` gives the five enemies (account ID, hero, name), about 3 minutes into a match. Gives no roles. Not yet run in a match inside the app |
-| Pos 4 check | `src/lib/pos4.ts`, `src/lib/opendota.ts` | OpenDota is called from the browser. Position is guessed from last hits at minute 10 and `lane_role` |
+| Game State Integration | `server/index.js`, `server/games.js` | Own data only: clock, match ID, side, hero, account ID. One state per user |
+| Users (M7) | `server/users.js`, `scripts/add-user.mjs`, `src/lib/api.ts` | `npm run user:add` saves a key per user in `data/users.json`. The GSI config and the browser both use it. Without that file the app has one local user and needs no key |
+| Friend bot | `server/bot.js`, `server/turns.js`, `server/lineup.js`, `bot/login.js` | `GET /api/lineup` gives the enemies' side, the five enemies (account ID, hero, name) and your team's heroes, about 3 minutes into a match. Valve gives no roles, so the server adds guessed positions. Not yet run in a match inside the app |
+| Data layer (M0) | `server/opendota.js` | The only place that calls OpenDota. Queue, retries, parsed matches cached in `data/matches/`. Lane ward calls pass `urgent` |
+| Positions (M1) | `server/positions.js` | Exact for a finished match, a guess with confidence for a live lineup. Right for 8 of 10 players in the one match tried; the miss was a swapped 4 and 5 |
+| Wards (M3 step 1, M4) | `server/wards.js`, `server/gameWards.js`, `server/playerWards.js`, `src/lib/wardHabits.ts` | `GET /api/wards` gives a player's wards per game, for the whole game. It answers at once and fills in while matches load. The browser groups them into spots, so the time slider needs no requests. Up to 20 games per player (the first 10 go first) from their last 200, at most 120 days old. The lane opponent only matters before 10:00. Also counts who places the team's first mid observer |
+| Ward map (M6) | `src/Wards.tsx`, `src/TimeRange.tsx`, `src/lib/period.ts`, `src/WardMap.tsx`, `scripts/make-map.mjs` | The background is drawn from saved replay positions, so no outside image is used |
+| Pos 4 check | `src/lib/pos4.ts`, `src/lib/opendota.ts` | Position is guessed from last hits at minute 10 and `lane_role` |
 | Replay positions | `parser/Positions.java`, `server/replays.js` | One match at a time. Saves `second,slot,steamId,hero,x,y` to `data/positions/` |
-| UI | `src/App.tsx`, `src/EnemyTeam.tsx`, `src/Pos4Check.tsx` | React, TanStack Query, shadcn button |
+| UI | `src/App.tsx`, `src/Pos4Check.tsx` | React, TanStack Query, shadcn button |
 
-Commands: `npm run dev`, `npm test`, `npm run build`, `npm run setup:parser`.
+Commands: `npm run dev`, `npm test`, `npm run build`, `npm run setup:parser`. The `wardtracker-no-bot` entry in `.claude/launch.json` runs the built app without logging the bot in.
 
 ## Rules
 
@@ -92,7 +97,7 @@ type Matchup = {
 The most important module.
 
 - **Goal:** where this player wards in the lane, given their position and who they lane against.
-- **Who:** both supports and the mid.
+- **Who:** both supports and the mid. The carry is shown from 10:00 only: in 204 cached games carries placed observers in 12 before 10:00 and in 22 after.
 - **Filters, from strict to loose:** same side and position and same enemy hero, then same enemy attack type, then same side and position only. Use the strictest filter that has at least 3 games, and say which one was used.
 - **Lane opponent:** the enemy with the same lane in that match. For mid, the enemy mid.
 - **Work:** `server/wardHabits.js`. Keep wards placed before 10:00, cluster spots that are a few units apart, and return each cluster with its games count, median time and kind.
@@ -114,6 +119,15 @@ The most important module.
 - **Needs:** a minimap image the project may use. Ask the user where it comes from.
 - **Depends on:** M4.
 
+### M7. Several users at once
+
+- **Goal:** friends can use the app at the same time, each seeing their own match.
+- **Built:** a key and a game state per user. A user only gets the lineup of the account ID they were added with, whatever their game data claims.
+- **Who the bot asks:** `server/turns.js` picks one friend every 15 s. Friends whose GSI says they are not in a match are skipped, and so are those whose lineup is known, until the match ID changes. Without GSI, a friend shown in Dota is asked until the lineup is found, then every 2 minutes. Anyone else is asked every 5 minutes, since they may be invisible.
+- **Not verified:** the bot has not run with this yet. Check in a real match that `GetRealtimeStats` gives the match ID (`match.matchid`), otherwise the bot falls back to asking every 2 minutes, and that Steam reports a friend's `gameid`.
+- **Unknown:** how often Valve allows spectate requests. The rate was not raised. Steam's friend list limit also caps users per bot (about 250 for a new account, to be confirmed).
+- **Still needed for friends on other computers:** an HTTPS address that reaches this server, set as `PUBLIC_URL` in `.env`.
+
 ## Later
 
 In rough order. Do not start these without the user's go-ahead.
@@ -121,12 +135,14 @@ In rough order. Do not start these without the user's go-ahead.
 1. Ward efficiency (see `FEATURES.md`). Needs deaths, smokes and visibility from replays.
 2. Pos 1 farm route heatmap. The positions are already saved.
 3. Screenshot of the Tab scoreboard as a fallback without the bot.
-4. Going public: Steam sign-in, a GSI token per user, limits on replay downloads, a queue that survives a restart, HTTPS.
+4. Going public: Steam sign-in, limits on replay downloads, a queue that survives a restart, HTTPS.
 5. Stats app direction with pro matches (not decided).
 
 ## Order
 
 Lane ward habits come first and must show as fast as possible. They matter more than everything else.
+
+Steps 1 to 5 and M7 are done. Next is step 6: players often have only a few parsed games in one position and side.
 
 1. M0, the data layer.
 2. M1, only as far as finding the enemy mid and both supports, with manual correction.
@@ -153,5 +169,5 @@ To try, not yet verified:
 
 1. The high ground rule: what must the observer not show, and against which heroes?
 2. Ward habits: only the current enemy's games, or also what strong players do in the same matchup?
-3. Which minimap image to use?
-4. Is 10 recent games enough, or should ward habits look further back?
+3. Is the minimap drawn from replay positions good enough, or should it be a real image?
+4. Ward habits use up to 20 games from the last 200 matches and 120 days. Is that the right range?
