@@ -5,6 +5,7 @@ A web app that shows, during a live game, what the enemy players tend to do.
 ## Built
 
 - **Game State Integration:** live game clock, match ID, your side and hero (your own data only).
+- **Several users:** each player has a personal link and GSI config, and sees only their own match.
 - **Likely wards:** a map with the usual observer and sentry spots of the enemy mid, both supports and, from 10:00, the carry, for their side, position and lane opponent. It follows the game clock, or you choose the minutes with buttons and a slider. Shows who places the first mid observer, since a support sometimes does it for the mid. Positions are guessed and can be corrected. Works with the friend bot or with pasted Friend IDs.
 - **Pos 4 check:** paste a Friend ID, see mid involvement at minutes 4 and 6 over up to 10 recent pos 4 games.
 - **Replay check:** real time spent in mid, from replay positions. Positions for all 10 heroes, every second, are saved.
@@ -32,10 +33,20 @@ A web app that shows, during a live game, what the enemy players tend to do.
 
 ## Needed before going public
 
-- A GSI token and game state per user.
 - Limits on replay downloads per visitor.
 - A queue and storage that survive a restart.
 - HTTPS, and a GSI config that points to the server.
+
+## Adding users
+
+Until someone is added, the app works for one player on this computer without a key.
+
+1. To let friends on other computers in, set `PUBLIC_URL=https://your address` in `.env`. It must lead to port 3000.
+2. `npm run user:add -- name FriendID` prints a personal link and writes a GSI config. Add yourself too: once there is a list, everyone needs a key.
+3. Send each friend their link and config. Both work like a password.
+4. For the bot, also add the Friend ID to `BOT_WHITELIST` and restart the app.
+
+Adding someone again gives them a new key. To remove someone, delete their entry in `data/users.json`.
 
 ## Not possible or not known
 

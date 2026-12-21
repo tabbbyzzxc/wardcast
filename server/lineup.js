@@ -13,6 +13,12 @@ export function parseWhitelist(text = '') {
 
 export const toAccountId = (steamId) => Number(BigInt(steamId) - STEAM_ID_BASE);
 
+/** The match a GetRealtimeStats answer is about, or null if it does not say. */
+export function matchIdOf({ match }) {
+  const id = match?.matchid ?? match?.match_id;
+  return id ? String(id) : null;
+}
+
 /**
  * The enemies of `accountId`, and the heroes on their own team, from a GetRealtimeStats answer.
  * Returns null until all ten heroes are picked, so nothing is shown during the draft.

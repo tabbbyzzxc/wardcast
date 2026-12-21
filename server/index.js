@@ -1,50 +1,51 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { startBot } from './bot.js';
+import { createGames } from './games.js';
 import { midTime } from './mid.js';
 import { openDota } from './opendota.js';
 import { createPlayerWards } from './playerWards.js';
 import { guessPositions } from './positions.js';
 import * as replays from './replays.js';
+import { findUser, readUsers } from './users.js';
 
 const PORT = 3000;
-const TOKEN = 'dotawardtracker-local'; // must match the token in the GSI .cfg
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 
-const bot = startBot({ whitelist: process.env.BOT_WHITELIST, apiKey: process.env.STEAM_API_KEY });
-
-let state = null;
-
-function readGsi(data) {
-  const { map = {}, player = {}, hero = {} } = data;
-  return {
-    steamId: player.steamid ?? null,
-    accountId: player.accountid ?? null,
-    matchId: map.matchid ?? null,
-    gameState: map.game_state ?? null,
-    clockTime: map.clock_time ?? null,
-    team: player.team_name ?? null,
-    hero: hero.name?.replace('npc_dota_hero_', '') ?? null,
-    receivedAt: Date.now(),
-  };
-}
+const games = createGames();
+const bot = startBot({ whitelist: process.env.BOT_WHITELIST, apiKey: process.env.STEAM_API_KEY, gameOf: games.gameOf });
 
 const app = express();
+let warned = false;
 
 app.post('/gsi', express.json({ limit: '1mb', type: () => true }), (req, res) => {
-  if (req.body?.auth?.token !== TOKEN) return res.sendStatus(401);
-  state = readGsi(req.body);
+  const user = findUser(readUsers(), req.body?.auth?.token);
+  if (!user || !req.body?.auth?.token) {
+    if (!warned) console.warn('Refused game data with an unknown key. Is an old GSI config still installed?');
+    warned = true;
+    return res.sendStatus(401);
+  }
+  games.receive(user, req.body);
   res.sendStatus(200);
 });
 
+// The list is read each time, so adding or removing a user needs no restart.
+app.use(['/state', '/api'], (req, res, next) => {
+  req.user = findUser(readUsers(), req.get('Authorization')?.replace(/^Bearer /, ''));
+  if (!req.user) return res.status(401).json({ error: 'Open the app with your personal link.' });
+  next();
+});
+
 app.get('/state', (req, res) => {
-  res.set('Cache-Control', 'no-store').json(state);
+  res.set('Cache-Control', 'no-store').json(games.state(req.user));
 });
 
 // Only whitelisted players are ever looked up by the bot, so there is nothing here for anyone else.
 app.get('/api/lineup', async (req, res) => {
-  const lineup = bot?.lineup(state?.accountId) ?? null;
-  res.set('Cache-Control', 'no-store').json({ enabled: bot !== null, lineup: lineup && (await withPositions(lineup)) });
+  // A user's own ID comes from the list, not from their game data, which they could make up.
+  const accountId = req.user.accountId ?? games.state(req.user)?.accountId;
+  const lineup = bot?.lineup(accountId) ?? null;
+  res.set('Cache-Control', 'no-store').json({ enabled: bot?.watches(accountId) ?? false, lineup: lineup && (await withPositions(lineup)) });
 });
 
 const guesses = new WeakMap(); // the client asks every few seconds, so each lineup is guessed once
@@ -89,13 +90,6 @@ async function replayResult(matchId, accountId, job) {
 
 const isId = (value) => /^[1-9]\d{0,11}$/.test(String(value));
 
-// Valve does not want bans based on match history, so enemies stay hidden during the draft.
-const DRAFT = ['WAIT_FOR_PLAYERS_TO_LOAD', 'CUSTOM_GAME_SETUP', 'PLAYER_DRAFT', 'HERO_SELECTION'];
-const drafting = () =>
-  state !== null &&
-  Date.now() - state.receivedAt < 60_000 &&
-  DRAFT.some((name) => state.gameState === `DOTA_GAMERULES_STATE_${name}`);
-
 const playerWards = createPlayerWards(openDota);
 
 app.get('/api/wards', (req, res) => {
@@ -103,7 +97,7 @@ app.get('/api/wards', (req, res) => {
   const valid =
     isId(accountId) && ['radiant', 'dire'].includes(side) && /^[1-5]$/.test(position) && (!opponent || isId(opponent));
   if (!valid) return res.sendStatus(400);
-  if (drafting()) return res.status(409).json({ error: 'Hidden until all heroes are picked.' });
+  if (games.drafting(req.user)) return res.status(409).json({ error: 'Hidden until all heroes are picked.' });
   const query = { side, position: Number(position), opponent: opponent ? Number(opponent) : null };
   res.set('Cache-Control', 'no-store').json(playerWards(Number(accountId), query));
 });

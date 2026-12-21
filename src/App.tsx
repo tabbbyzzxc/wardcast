@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { getJson } from '@/lib/api';
 import { formatClock } from '@/lib/wards';
 import Wards from './Wards';
 import Pos4Check from './Pos4Check';
@@ -17,25 +18,19 @@ type GameState = {
 // The first wards are placed before the horn, in the pre-game.
 const LIVE_STATES = ['DOTA_GAMERULES_STATE_PRE_GAME', 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS'];
 
-async function fetchState(): Promise<GameState> {
-  const res = await fetch('/state');
-  if (!res.ok) throw new Error(`state request failed: ${res.status}`);
-  return res.json();
-}
-
 export default function App() {
   const [picked, setPicked] = useState<number>();
-  const { data, isError, dataUpdatedAt } = useQuery({
+  const { data, error, dataUpdatedAt } = useQuery({
     queryKey: ['gsi-state'],
-    queryFn: fetchState,
+    queryFn: () => getJson<GameState>('/state'),
     refetchInterval: 1000,
     refetchIntervalInBackground: true,
     retry: false,
   });
 
   const age = data ? Math.max(0, Math.round((dataUpdatedAt - data.receivedAt) / 1000)) : 0;
-  const status = isError
-    ? 'Server not reachable'
+  const status = error
+    ? error instanceof TypeError ? 'Server not reachable' : error.message
     : !data
       ? 'Waiting for Dota…'
       : age < 60
