@@ -2,8 +2,8 @@
 import { LANE_END, LIFETIME, type Position, type Spot, type WardKind } from './wards.ts';
 
 export type Ward = { kind: WardKind; x: number; y: number; placedAt: number };
-/** One finished game, from the server. All games of a player are in one position and on one side. */
-export type GameWards = { matchId: number; duration: number; opponent: number | null; openedMid: boolean; wards: Ward[] };
+/** One finished game, from the server. All games of a player are on one side. For a support they are 4 and 5 games. */
+export type GameWards = { matchId: number; duration: number; laneOnly?: boolean; position: Position; opponent: number | null; openedMid: boolean; wards: Ward[] };
 /** Seconds of game time. The start is included, the end is not. */
 export type Period = { from: number; to: number };
 export type Filter = 'hero' | 'attack' | 'position';
@@ -25,6 +25,17 @@ export function matchupGames(games: GameWards[], opponent: number | null, attack
     { filter: 'attack', games: attack ? games.filter((g) => g.opponent !== null && attackOf(g.opponent) === attack) : [] },
   ];
   return options.find((o) => o.games.length >= MIN_GAMES) ?? { filter: 'position' as const, games };
+}
+
+export type Phase = 'lane' | 'later';
+
+/**
+ * The games that say something about a part of the match, with only the wards of that part. In the lane a 4 and
+ * a 5 ward differently, so it takes games in the same position. Later the player matters, not which support it was.
+ */
+export function phaseGames(games: GameWards[], phase: Phase, position: Position): GameWards[] {
+  const fits = phase === 'lane' ? games.filter((g) => g.position === position) : games.filter((g) => !g.laneOnly);
+  return fits.map((g) => ({ ...g, wards: g.wards.filter((w) => w.placedAt < LANE_END === (phase === 'lane')) }));
 }
 
 type PlacedWard = Ward & { matchId: number };

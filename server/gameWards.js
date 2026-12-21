@@ -18,6 +18,8 @@ export function gameWards(match, accountId) {
   return {
     matchId: match.match_id,
     duration: match.duration,
+    /** Read from a replay up to 10:00, so it says nothing about later wards. */
+    laneOnly: match.laneOnly ?? false,
     side: sideOf(player.player_slot),
     position,
     opponent: laneOpponent(match, player, position, positions),

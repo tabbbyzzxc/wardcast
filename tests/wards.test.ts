@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { nowPeriod, toMinutes, toPeriod } from '../src/lib/period.ts';
-import { findPlaces, listedSpots, matchupGames, spotsIn, wardState, type GameWards, type Ward } from '../src/lib/wardHabits.ts';
+import { findPlaces, listedSpots, matchupGames, phaseGames, spotsIn, wardState, type GameWards, type Ward } from '../src/lib/wardHabits.ts';
 import { formatTimes, likelyOpponent, swapPosition, type Spot } from '../src/lib/wards.ts';
 
 const ward = (x: number, placedAt: number, kind: Ward['kind'] = 'observer'): Ward => ({ x, y: 100, placedAt, kind });
 const game = (matchId: number, wards: Ward[] = [], extra: Partial<GameWards> = {}): GameWards => ({
-  matchId, wards, duration: 2400, opponent: null, openedMid: false, ...extra,
+  matchId, wards, duration: 2400, position: 5, opponent: null, openedMid: false, ...extra,
 });
 const spots = (games: GameWards[], from = -Infinity, to = Infinity) => spotsIn(findPlaces(games), games, { from, to });
 const short = (list: Spot[]) => list.map((s) => [s.kind, s.x, s.games, s.of, s.usualTime]);
@@ -99,4 +99,12 @@ test('a pos 5 lanes against the off laner, a pos 4 against the carry', () => {
   const team = ([1, 2, 3, 4, 5] as const).map((position) => ({ heroId: position * 10, position }));
   assert.deepEqual([likelyOpponent(5, team), likelyOpponent(4, team), likelyOpponent(2, team)], [30, 10, 20]);
   assert.equal(likelyOpponent(2, []), null);
+});
+
+test('a support keeps only their own position in the lane, and all support games later', () => {
+  const wards = [ward(100, 599), ward(120, 600)];
+  const games = [game(1, wards), game(2, wards, { position: 4 }), game(3, [ward(100, 50)], { laneOnly: true })];
+  const seen = (phase: 'lane' | 'later') => phaseGames(games, phase, 5).map((g) => [g.matchId, g.wards.map((w) => w.placedAt)]);
+  assert.deepEqual(seen('lane'), [[1, [599]], [3, [50]]]);
+  assert.deepEqual(seen('later'), [[1, [600]], [2, [600]]]);
 });

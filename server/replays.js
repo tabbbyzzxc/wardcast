@@ -14,7 +14,7 @@ import { openDota } from './opendota.js';
 const run = promisify(execFile);
 const parserDir = fileURLToPath(new URL('../parser', import.meta.url));
 const cacheDir = fileURLToPath(new URL('../data/positions', import.meta.url));
-const REPLAY_URL = /^http:\/\/replay\d+\.valve\.net\/570\/[\w.]+$/;
+export const REPLAY_URL = /^http:\/\/replay\d+\.valve\.net\/570\/[\w.]+$/;
 const MAX_WAITING = 20;
 
 const jobs = new Map(); // matchId -> { status, error? } for matches not yet in the cache
@@ -54,14 +54,17 @@ function fail(userMessage) {
   return Object.assign(new Error(userMessage), { userMessage });
 }
 
-function classpath() {
+export const java = () => (process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'java') : 'java');
+
+/** Throws if the parser is not set up, or was set up before `program` existed. */
+export function classpath(program) {
   const lib = join(parserDir, 'lib');
-  if (!existsSync(join(parserDir, 'out', 'Positions.class'))) throw fail('Run "npm run setup:parser" first.');
+  if (!existsSync(join(parserDir, 'out', `${program}.class`))) throw fail('Run "npm run setup:parser" first.');
   return [join(parserDir, 'out'), ...readdirSync(lib).map((jar) => join(lib, jar))].join(delimiter);
 }
 
 async function parse(matchId) {
-  const cp = classpath();
+  const cp = classpath('Positions');
   jobs.set(matchId, { status: 'downloading' });
 
   const { replay_url: url } = await openDota.match(matchId);
@@ -75,8 +78,7 @@ async function parse(matchId) {
     await pipeline(Readable.fromWeb(replay.body), createZstdDecompress(), createWriteStream(dem));
 
     jobs.set(matchId, { status: 'parsing' });
-    const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'java') : 'java';
-    const { stdout } = await run(java, ['-cp', cp, 'Positions', dem], { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
+    const { stdout } = await run(java(), ['-cp', cp, 'Positions', dem], { maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
     if (!stdout) throw fail('The replay had no positions.');
 
     await mkdir(cacheDir, { recursive: true });

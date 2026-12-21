@@ -27,6 +27,8 @@ export type WardsResult = {
   games: GameWards[];
   loaded: number;
   total: number;
+  /** Replays being read to add more lane games, if any. */
+  replays: { read: number; total: number } | null;
   failed: number;
   hidden: boolean;
   loading: boolean;

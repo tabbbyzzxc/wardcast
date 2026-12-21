@@ -10,6 +10,7 @@ const DAY = 24 * 60 * MINUTE;
 const LIST_TTL = 2 * MINUTE;
 const PARSE_COST = 10; // a parse request counts as 10 calls
 const MAX_TRIES = 4;
+export const LIST_LENGTH = 200;
 const LIST_FIELDS = ['version', 'hero_id', 'lane_role', 'last_hits', 'duration', 'start_time', 'player_slot', 'heroes'];
 
 const fail = (message, status = 502) => Object.assign(new Error(message), { status, userMessage: message });
@@ -146,7 +147,17 @@ export function createOpenDota({
     /** The last 200 matches, newest first. Empty if the player hides match data. */
     playerMatches: (accountId, { urgent } = {}) =>
       remember(`list:${accountId}`, LIST_TTL, () =>
-        call(`/players/${accountId}/matches?limit=200&${LIST_FIELDS.map((f) => `project=${f}`).join('&')}`, { urgent }),
+        call(`/players/${accountId}/matches?limit=${LIST_LENGTH}&${LIST_FIELDS.map((f) => `project=${f}`).join('&')}`, { urgent }),
+      ),
+
+    /** `{ win, lose }` over all games of a player on a hero. */
+    heroResults: (accountId, heroId) =>
+      remember(`hero:${accountId}:${heroId}`, 10 * MINUTE, () => call(`/players/${accountId}/wl?hero_id=${heroId}`)),
+
+    /** The newest matches of a player on a hero, however long ago. */
+    heroMatches: (accountId, heroId, limit) =>
+      remember(`heroMatches:${accountId}:${heroId}:${limit}`, 10 * MINUTE, () =>
+        call(`/players/${accountId}/matches?hero_id=${heroId}&limit=${limit}`),
       ),
 
     /** Parsed matches never change, so they are fetched once. Unparsed ones may be parsed later. */
