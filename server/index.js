@@ -2,12 +2,14 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { startBot } from './bot.js';
 import { createGames } from './games.js';
+import { available, laneReplay } from './laneReplays.js';
 import { midTime } from './mid.js';
 import { openDota } from './opendota.js';
 import { createPlayerWards } from './playerWards.js';
 import { guessPositions } from './positions.js';
 import * as replays from './replays.js';
 import { findUser, readUsers } from './users.js';
+import { winrates } from './winrates.js';
 
 const PORT = 3000;
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
@@ -90,7 +92,8 @@ async function replayResult(matchId, accountId, job) {
 
 const isId = (value) => /^[1-9]\d{0,11}$/.test(String(value));
 
-const playerWards = createPlayerWards(openDota);
+const playerWards = createPlayerWards(openDota, available() ? laneReplay : null);
+if (!available()) console.log('Ward spots use parsed matches only. Run "npm run setup:parser" to read replays too.');
 
 app.get('/api/wards', (req, res) => {
   const { accountId, side, position, opponent } = req.query;
@@ -100,6 +103,13 @@ app.get('/api/wards', (req, res) => {
   if (games.drafting(req.user)) return res.status(409).json({ error: 'Hidden until all heroes are picked.' });
   const query = { side, position: Number(position), opponent: opponent ? Number(opponent) : null };
   res.set('Cache-Control', 'no-store').json(playerWards(Number(accountId), query));
+});
+
+app.get('/api/winrates', async (req, res) => {
+  const { accountId, heroId } = req.query;
+  if (!isId(accountId) || (heroId && !isId(heroId))) return res.sendStatus(400);
+  if (games.drafting(req.user)) return res.status(409).json({ error: 'Hidden until all heroes are picked.' });
+  res.json(await winrates(openDota, Number(accountId), heroId ? Number(heroId) : null));
 });
 
 app.get('/api/heroes', async (req, res) => res.json(await openDota.heroes()));

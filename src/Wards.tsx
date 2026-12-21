@@ -4,13 +4,14 @@ import { Button } from '@/components/ui/button';
 import { getJson } from '@/lib/api';
 import { parseAccountId, type Hero } from '@/lib/opendota';
 import { LANE, nowPeriod, toMinutes, toPeriod, type Choice } from '@/lib/period';
-import { findPlaces, listedSpots, matchupGames, spotsIn, wardState, type Filter, type GameWards } from '@/lib/wardHabits';
+import { findPlaces, listedSpots, matchupGames, phaseGames, spotsIn, wardState, type Filter, type GameWards, type Phase } from '@/lib/wardHabits';
 import {
   formatTimes, LANE_END, likelyOpponent, swapPosition, WARDERS, wardsFrom,
   type Enemy, type Lineup, type LineupPlayer, type Position, type Side, type Spot, type WardsResult,
 } from '@/lib/wards';
 import TimeRange from './TimeRange';
 import WardMap, { Legend } from './WardMap';
+import Winrates from './Winrates';
 
 const COLORS: Record<Position, string> = { 1: '#4ade80', 2: '#fbbf24', 3: '#a3a3a3', 4: '#38bdf8', 5: '#f472b6' };
 const POSITION_NAMES: Record<Position, string> = { 1: 'Pos 1', 2: 'Mid', 3: 'Pos 3', 4: 'Pos 4', 5: 'Pos 5' };
@@ -178,22 +179,27 @@ function Board({ side, rows, opponents, clock, onPick, onPosition, onOpponent, o
   const entries = rows
     .map((row, index) => {
       const data = results[index].data;
-      const habits = data && habitsOf(data.games, inLane ? row.opponent : null, attackOf); // the matchup only matters in the lane
       const own = { from: Math.max(period.from, wardsFrom(row.position)), to: period.to };
+      const phases = (['lane', 'later'] as const).filter((p) => (p === 'lane' ? own.from < LANE_END : own.to > LANE_END));
+      const habits = data ? phases.map((phase) => habitsOf(data.games, phase, row, attackOf)) : [];
       return {
         row, index, habits,
         result: results[index],
         warder: WARDERS.includes(row.position),
         shown: !off.includes(row.accountId ?? -1),
         tooEarly: own.from >= own.to,
-        spots: habits ? spotsIn(habits.places, habits.games, own).filter((s) => sentries || s.kind === 'observer') : [],
+        spots: habits
+          .flatMap(({ places, games }) => spotsIn(places, games, own)) // each phase has only its own wards
+          .filter((s) => sentries || s.kind === 'observer')
+          .sort((a, b) => b.games - a.games || a.usualTime - b.usualTime),
       };
     })
     .sort((a, b) => order(a.row.position) - order(b.row.position));
   // From all games in the position: this hardly depends on the lane opponent, and the sample is larger.
-  const openers = inLane
-    ? entries.filter(({ row, warder, result }) => warder && row.position !== 1 && result.data && result.data.games.length > 0)
-    : [];
+  const openers = (inLane ? entries : [])
+    .filter(({ row, warder }) => warder && row.position !== 1)
+    .map(({ row, index, result }) => ({ row, index, games: (result.data?.games ?? []).filter((g) => g.position === row.position) }))
+    .filter(({ games }) => games.length > 0);
 
   const layers = entries
     .filter(({ shown, warder }) => shown && warder)
@@ -224,10 +230,10 @@ function Board({ side, rows, opponents, clock, onPick, onPosition, onOpponent, o
           <div className="mt-4 text-sm">
             <p className="font-medium">Who places the first mid observer</p>
             <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
-              {openers.map(({ row, index, result }) => (
+              {openers.map(({ row, index, games }) => (
                 <li key={index}>
                   <span className="font-medium" style={{ color: COLORS[row.position] }}>{POSITION_NAMES[row.position]}</span>
-                  {` ${result.data!.games.filter((g) => g.openedMid).length} of ${result.data!.games.length} games`}
+                  {` ${games.filter((g) => g.openedMid).length} of ${games.length} games`}
                 </li>
               ))}
             </ul>
@@ -262,6 +268,7 @@ function Board({ side, rows, opponents, clock, onPick, onPosition, onOpponent, o
                 ))}
               </Select>
             </div>
+            <Winrates accountId={row.accountId} heroId={row.heroId} heroName={row.heroId ? heroName(row.heroId) : undefined} />
             {warder && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {inLane && row.position !== 1 && (
@@ -290,12 +297,12 @@ function Board({ side, rows, opponents, clock, onPick, onPosition, onOpponent, o
                     ? result.error.message
                     : tooEarly
                       ? "The carry's wards are shown from 10:00."
-                      : result.data && habits
-                        ? describe(result.data, habits, side, row, inLane, heroName, attackOf)
+                      : result.data
+                        ? describe(result.data, habits, side, row, heroName, attackOf)
                         : 'Loading…'}
               </p>
             )}
-            {shown && !tooEarly && habits && habits.games.length > 0 && (
+            {shown && !tooEarly && habits.some((h) => h.games.length > 0) && (
               <SpotList spots={spots} position={row.position} clock={clock} />
             )}
           </li>
@@ -333,19 +340,21 @@ function SpotList({ spots, position, clock }: { spots: Spot[]; position: Positio
   );
 }
 
-type Habits = { filter: Filter; games: GameWards[]; places: ReturnType<typeof findPlaces> };
+type Habits = { phase: Phase; filter: Filter; games: GameWards[]; places: ReturnType<typeof findPlaces> };
 
 // Grouping wards takes a while and the board renders every second, so it is done once per answer and matchup.
 const habitsCache = new WeakMap<GameWards[], Map<string, Habits>>();
 
-function habitsOf(all: GameWards[], opponent: number | null, attackOf: (id: number) => string | undefined): Habits {
+function habitsOf(all: GameWards[], phase: Phase, row: Row, attackOf: (id: number) => string | undefined): Habits {
   const cached = habitsCache.get(all) ?? new Map<string, Habits>();
   habitsCache.set(all, cached);
-  const key = opponent === null ? '' : `${opponent}:${attackOf(opponent)}`; // the attack type is unknown until heroes load
+  const opponent = phase === 'lane' ? row.opponent : null; // the matchup only matters in the lane
+  const attack = opponent === null ? '' : attackOf(opponent); // unknown until heroes load
+  const key = [phase, row.position, opponent, attack].join(':');
   const hit = cached.get(key);
   if (hit) return hit;
-  const { filter, games } = matchupGames(all, opponent, attackOf);
-  const habits = { filter, games, places: findPlaces(games) };
+  const { filter, games } = matchupGames(phaseGames(all, phase, row.position), opponent, attackOf);
+  const habits = { phase, filter, games, places: findPlaces(games) };
   cached.set(key, habits);
   return habits;
 }
@@ -354,22 +363,33 @@ const order = (position: Position) => [2, 4, 5, 1, 3].indexOf(position);
 
 /** Says which games the spots come from, so a thin sample is not taken for a habit. */
 function describe(
-  data: WardsResult, { filter, games }: Habits, side: Side, row: Row, inLane: boolean,
+  data: WardsResult, habits: Habits[], side: Side, row: Row,
   heroName: (id: number) => string, attackOf: (id: number) => string | undefined,
 ): string {
   if (data.error) return data.error;
   if (data.hidden) return 'Match data hidden.';
-  if (data.loading && data.loaded === 0) return 'Loading…';
-  const where = `${side === 'radiant' ? 'Radiant' : 'Dire'} ${POSITION_NAMES[row.position].toLowerCase()} games`;
-  if (!data.loading && games.length === 0) return `No parsed ${where} in the last 4 months.`;
+  if (data.loading && data.loaded === 0 && !data.replays) return 'Loading…';
 
-  const against =
-    filter === 'hero' ? ` against ${heroName(row.opponent!)}`
-    : filter === 'attack' ? ` against ${attackOf(row.opponent!)?.toLowerCase()} heroes`
-    : inLane && row.opponent && row.position !== 1 ? ' against anyone (too few in this matchup)'
+  const parts = habits.map(({ phase, filter, games }) => {
+    const support = phase === 'later' && (row.position === 4 || row.position === 5);
+    const position = support ? 'support' : POSITION_NAMES[row.position].toLowerCase();
+    const where = `${side === 'radiant' ? 'Radiant' : 'Dire'} ${position} games`;
+    const when = habits.length > 1 ? (phase === 'lane' ? 'Lane: ' : 'After 10:00: ') : '';
+    if (!data.loading && games.length === 0) return `${when}No ${where} with ward data in the last 4 months.`;
+    const against =
+      phase === 'later' ? ''
+      : filter === 'hero' ? ` against ${heroName(row.opponent!)}`
+      : filter === 'attack' ? ` against ${attackOf(row.opponent!)?.toLowerCase()} heroes`
+      : row.opponent ? ' against anyone (too few in this matchup)'
+      : '';
+    return `${when}${when ? 'from' : 'From'} ${games.length} ${where}${against}.`;
+  });
+  const progress =
+    data.replays ? `Reading replays for more lane games: ${data.replays.read} of ${data.replays.total}…`
+    : data.loading ? `Loaded ${data.loaded} of ${data.total}…`
+    : data.failed ? `${data.failed} could not be read.`
     : '';
-  const progress = data.loading ? ` Loaded ${data.loaded} of ${data.total}…` : data.failed ? ` ${data.failed} could not be read.` : '';
-  return `From ${games.length} ${where}${against}.${progress}`;
+  return [...parts, progress].filter(Boolean).join(' ');
 }
 
 type SelectProps = { label: string; value: string | number; onChange: (value: string) => void; children: React.ReactNode };

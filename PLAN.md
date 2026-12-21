@@ -13,7 +13,9 @@ This plan is for the model that implements the next features. Read `FEATURES.md`
 | Positions (M1) | `server/positions.js` | Exact for a finished match, a guess with confidence for a live lineup. Right for 8 of 10 players in the one match tried; the miss was a swapped 4 and 5 |
 | Wards (M3 step 1, M4) | `server/wards.js`, `server/gameWards.js`, `server/playerWards.js`, `src/lib/wardHabits.ts` | `GET /api/wards` gives a player's wards per game, for the whole game. It answers at once and fills in while matches load. The browser groups them into spots, so the time slider needs no requests. Up to 20 games per player (the first 10 go first) from their last 200, at most 120 days old. The lane opponent only matters before 10:00. Also counts who places the team's first mid observer |
 | Ward map (M6) | `src/Wards.tsx`, `src/TimeRange.tsx`, `src/lib/period.ts`, `src/WardMap.tsx`, `scripts/make-map.mjs` | The background is drawn from saved replay positions, so no outside image is used |
+| Winrates (M2) | `server/winrates.js`, `src/Winrates.tsx` | `GET /api/winrates`. The last 10 games come from the match list that is loaded anyway, so only the hero record costs a request (`/players/{id}/wl?hero_id=`, all time), and the last 10 games on the hero a second one if they are not among the last 200. Shown as plain text for now: the user wants the logic first and the design later. Like the rest of the match list, OpenDota leaves out modes such as Turbo |
 | Pos 4 check | `src/lib/pos4.ts`, `src/lib/opendota.ts` | Position is guessed from last hits at minute 10 and `lane_role` |
+| Lane wards from replays (M3 step 2) | `parser/LaneWards.java`, `server/laneReplays.js`, `server/laneMatch.js` | For unparsed matches of the last 13 days, when a mid or support has fewer than 10 parsed games. Reads up to 10:00 only, one replay at a time and at low priority. Saved in `data/lane-wards/` in the shape of a parsed match, so the same code reads both. Not used for the carry or for periods after the lane |
 | Replay positions | `parser/Positions.java`, `server/replays.js` | One match at a time. Saves `second,slot,steamId,hero,x,y` to `data/positions/` |
 | UI | `src/App.tsx`, `src/Pos4Check.tsx` | React, TanStack Query, shadcn button |
 
@@ -89,7 +91,9 @@ type Matchup = {
 
 - **Goal:** a list of `Ward` for a match.
 - **Step 1, OpenDota:** `obs_log`, `sen_log`, `obs_left_log`, `sen_left_log` of parsed matches. No download. Check on one real match that the coordinates match the replay parser's.
-- **Step 2, replays:** add wards to the parser for unparsed matches and for height. Look for the observer and sentry ward entities (likely `CDOTA_NPC_Observer_Ward` and `CDOTA_NPC_Observer_Ward_TrueSight`, to be confirmed). Write them to their own file next to the positions. Replays expire after about two weeks.
+- **Step 2, replays (done):** the entities are `CDOTA_NPC_Observer_Ward` and `CDOTA_NPC_Observer_Ward_TrueSight`. The owner is `m_nPlayerOwnerID / 2`, the time is `m_flCreateTime` minus the game start time.
+- **Checked:** 12 parsed matches read from replays agree with OpenDota on lane, position and lane opponent for all 120 players, and on the number of lane wards (231). In one match all 19 wards were also compared one by one: same places, times within a second.
+- **Limit:** the match list does not say who was the 4 and who the 5 in an unparsed match, so some replays are read for nothing. After 4 without a fitting game it stops.
 - **Depends on:** M0.
 
 ### M4. Lane ward habits, 0 to 10 minutes
@@ -99,6 +103,7 @@ The most important module.
 - **Goal:** where this player wards in the lane, given their position and who they lane against.
 - **Who:** both supports and the mid. The carry is shown from 10:00 only: in 204 cached games carries placed observers in 12 before 10:00 and in 22 after.
 - **Filters, from strict to loose:** same side and position and same enemy hero, then same enemy attack type, then same side and position only. Use the strictest filter that has at least 3 games, and say which one was used.
+- **After the lane (user's rule, 2026-12-21):** a support is the same person as a 4 and as a 5, so wards from 10:00 on use games in both positions. Lane wards keep them apart. Checked on 37 cached games of 2 players: the share of a game's observers with one nearby in 3 other games was 48% for the same position, 16% for the other one and 9% for strangers in the lane, and 35%, 30% and 21% after 10:00.
 - **Lane opponent:** the enemy with the same lane in that match. For mid, the enemy mid.
 - **Work:** `server/wardHabits.js`. Keep wards placed before 10:00, cluster spots that are a few units apart, and return each cluster with its games count, median time and kind.
 - **Output:** `{ spots: [{ x, y, kind, games, of, medianTime }], filter }`
@@ -142,7 +147,7 @@ In rough order. Do not start these without the user's go-ahead.
 
 Lane ward habits come first and must show as fast as possible. They matter more than everything else.
 
-Steps 1 to 5 and M7 are done. Next is step 6: players often have only a few parsed games in one position and side.
+Steps 1 to 7 and M7 are done. Next is step 8, which needs the user's answer to the first open question.
 
 1. M0, the data layer.
 2. M1, only as far as finding the enemy mid and both supports, with manual correction.
@@ -157,13 +162,7 @@ M6 comes before M5 so there is something to look at while the high ground rule i
 
 ### Replay speed
 
-Measured on one 38.9 minute match (45 MB compressed, about 90 Mbit/s, 12 logical CPUs): download 4.1 s, unpack 0.6 s, parse 4.1 to 4.5 s. Lane habits need only the mid and two supports, so at most 30 replays: about 4.5 minutes one at a time.
-
-Parsing while downloading works (tried on the same match, outside the project). Clarity reads the zstd stream through `InputStreamSource`, the parser exits at 10:00 and the download is cancelled: 2.0 s and 11.4 of 44.9 MB, with positions identical to a full parse. Use this for lane habits in M3 step 2. At that rate 30 replays take about a minute one at a time (not measured).
-
-To try, not yet verified:
-
-- Run several downloads and parses at once.
+Measured on one 38.9 minute match (45 MB compressed, about 90 Mbit/s, 12 logical CPUs): download 4.1 s, unpack 0.6 s, parse 4.1 to 4.5 s. For lane wards the parser reads the download as it arrives and stops at 10:00: 1.4 to 1.9 s and 11 to 13 MB of 36 to 65 MB, in 12 matches. In the app each replay took 2 to 3 s, since the match is also asked from OpenDota first. OpenDota's limit of 60 calls a minute slows it down more when many matches are not cached yet.
 
 ## Open questions for the user
 

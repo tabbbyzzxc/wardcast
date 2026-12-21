@@ -17,7 +17,6 @@ public class Positions {
     private int lastSecond = Integer.MIN_VALUE;
     private int serverTick;
 
-    // Game time runs on the server tick; the replay tick starts later.
     @OnMessage(CommonNetworkBaseTypes.CNETMsg_Tick.class)
     public void onNetTick(CommonNetworkBaseTypes.CNETMsg_Tick message) {
         serverTick = message.getTick();
@@ -32,15 +31,7 @@ public class Positions {
 
         float start = rules.getProperty("m_pGameRules.m_flGameStartTime");
         if (start <= 0) return;
-        float now;
-        if (rules.hasProperty("m_pGameRules.m_fGameTime")) {
-            now = rules.getProperty("m_pGameRules.m_fGameTime");
-        } else {
-            boolean paused = rules.getProperty("m_pGameRules.m_bGamePaused");
-            int tick = paused ? rules.<Integer>getProperty("m_pGameRules.m_nPauseStartTick") : serverTick;
-            int pausedTicks = rules.getProperty("m_pGameRules.m_nTotalPausedTicks");
-            now = (tick - pausedTicks) / 30.0f;
-        }
+        float now = GameTime.now(rules, serverTick);
         int second = (int) Math.floor(now - start);
         if (second <= lastSecond || second < 0) return;
         lastSecond = second;

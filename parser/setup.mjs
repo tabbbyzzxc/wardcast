@@ -25,8 +25,9 @@ for (const path of jars) {
   files.push(file);
 }
 
+const sources = ['Positions.java', 'LaneWards.java', 'GameTime.java'].map((name) => join(here, name));
 const javac = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'javac') : 'javac';
-execFileSync(javac, ['-proc:full', '-cp', files.join(delimiter), '-d', join(here, 'out'), join(here, 'Positions.java')], {
+execFileSync(javac, ['-proc:full', '-cp', files.join(delimiter), '-d', join(here, 'out'), ...sources], {
   stdio: 'inherit',
 });
 console.log('Replay reader ready.');
